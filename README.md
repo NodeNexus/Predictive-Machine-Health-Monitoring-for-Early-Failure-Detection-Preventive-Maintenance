@@ -5,6 +5,10 @@ datasets through feature extraction, baselines, anomaly checks and trained model
 a single-page dashboard. Each signal is judged separately: the recordings are not synchronised, so there is no
 combined diagnosis. It is **not** a validated fault-diagnosis or remaining-useful-life product.
 
+**[Project page](https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/)**
+
+[![The dashboard with heat, vibration and sound of a machine](https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/preview.png)](https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/)
+
 **Main guide: [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md).** It covers:
 - scope and limitations
 - dataset sources and licences
