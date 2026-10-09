@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Machine health monitor by Vaishnav Balpande</title>
+<meta name="description" content="Watches machines through heat, vibration and sound, and shows what each signal says about their health.">
+<link rel="canonical" href="https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Machine health monitor by Vaishnav Balpande">
+<meta property="og:description" content="Watches machines through heat, vibration and sound, and shows what each signal says about their health.">
+<meta property="og:url" content="https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/">
+<meta property="og:image" content="https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..600&amp;family=Google+Sans+Code:wght@400&amp;display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top wrap">
+<a class="me" href="https://projectsbyvaish.onrender.com"><img src="favicon.svg" alt="" width="34" height="34"><span>Vaishnav Balpande</span></a>
+<nav aria-label="Main"><a class="pill" href="../NodeNexus/">All projects</a><a class="pill dark" href="https://github.com/NodeNexus/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance">GitHub</a></nav>
+</header>
+<main id="main">
+<div class="hero wrap"><h1>Machine health monitor</h1><p class="lead">Watches machines through heat, vibration and sound, and shows what each signal says about their health.</p><div class="actions"><a class="pill dark" href="https://github.com/NodeNexus/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance">See the code</a><a class="pill" href="#build">Run it yourself</a></div></div>
+<section class="wrap" aria-label="Pictures"><div class="shots first"><figure><img src="shots/live.png" alt="The live view: the vibration of a machine has changed and an alarm is shown" width="1680" height="710"><figcaption>The live view, a few seconds after a fault began. The sensor here is the simulated one that comes with the project.</figcaption></figure></div></section>
+<section class="part wrap">
+<div class="side"><h2>What it does</h2></div>
+<div><ul class="lines"><li>Watches a real machine with a vibration sensor, a microphone and a camera: it learns the normal state in 30 seconds and reports changes.</li><li>Replays real recordings of machines and works on them as if they arrived live.</li><li>Finds faulty bearings by their sound: 41 of 42 in recordings the model had never heard.</li><li>Tells six states of a motor apart on thermal pictures.</li><li>Judges every recorded signal on its own, and says so, because the recordings were not made at the same time.</li><li>Shows it all on one dashboard, on a desk or on a phone.</li></ul></div>
+</section>
+<section class="wrap" style="padding-top:96px" aria-label="More pictures"><div class="shots"><figure><img src="shots/dashboard.png" alt="Recorded data: vibration and sound of bearings are replayed and judged separately" width="1680" height="712" loading="lazy"><figcaption>The recorded view replays real measurements. Vibration and sound each get their own result.</figcaption></figure><figure><div class="tall"><img src="shots/phone.png" alt="The live view on a phone" width="390" height="844" loading="lazy"></div><figcaption>The same dashboard on a phone.</figcaption></figure></div></section>
+<section class="part wrap" id="build">
+<div class="side"><h2>Run it</h2></div>
+<div><ol class="steps"><li><div>Get the code and double-click <code>start_all.bat</code> on Windows. It prepares Python the first time and starts both parts.</div></li><li><div>Open <a href="http://localhost:5173">http://localhost:5173</a>.</div></li><li><div>The <a href="https://github.com/NodeNexus/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/blob/main/docs/PROJECT_GUIDE.md">guide</a> explains the data, the models and the setup by hand.</div></li></ol></div>
+</section>
+<section class="part wrap">
+<div class="side"><h2>Results</h2></div>
+<div><div class="text"><p>Measured on recordings that were kept apart from the training.</p></div><div class="panel"><table class="data" role="table"><thead><tr role="row"><th scope="col" role="columnheader">Signal</th><th scope="col" role="columnheader">Model</th><th scope="col" role="columnheader">Result</th></tr></thead><tbody><tr role="row"><td role="cell">Sound</td><td role="cell">Logistic regression</td><td role="cell">41 of 42 faulty clips caught, 21 of 495 good clips flagged by mistake</td></tr><tr role="row"><td role="cell">Thermal</td><td role="cell">MobileNetV3-Small, 6 classes</td><td role="cell">72.5% right, 96.1% within the first three guesses, on 51 pictures</td></tr><tr role="row"><td role="cell">Vibration</td><td role="cell">Random Forest, 3 classes</td><td role="cell">0.857 macro-F1 without the features its labels were made from</td></tr></tbody></table></div></div>
+</section>
+<section class="part wrap">
+<div class="side"><h2>Good to know</h2></div>
+<div><ul class="lines"><li>A research prototype. It is not a validated tool for diagnosing machines or predicting their remaining life.</li><li>The thermal result comes from 51 still pictures. The accuracy on videos was not measured.</li><li>Live mode reports that something changed. It does not name the fault, and the trained models are not used for it.</li><li>The firmware for the vibration sensor compiles, but it has not run on a real board yet.</li><li>The raw recordings have their own licences and are not in the repository.</li></ul></div>
+</section>
+<section class="part wrap">
+<div class="side"><h2>Tested</h2></div>
+<div><div class="text"><p>211 automatic tests in the backend, which take about two minutes. The live view was also tried from start to alarm with the simulated sensor.</p></div><pre tabindex="0"><code>cd backend
+.\.venv\Scripts\python.exe -m pytest tests/</code></pre></div>
+</section>
+</main>
+<footer class="end wrap">
+<a class="next" href="../YantraSetu/"><span>Next project</span><b>YantraSetu</b></a>
+<p class="base"><a href="https://projectsbyvaish.onrender.com">Portfolio</a><a href="../NodeNexus/">All projects</a><a href="https://github.com/NodeNexus">GitHub</a></p>
+</footer>
+<script>if (new URLSearchParams(location.search).has('shot')) document.documentElement.classList.add('shot');</script>
+
+</body>
+</html>
