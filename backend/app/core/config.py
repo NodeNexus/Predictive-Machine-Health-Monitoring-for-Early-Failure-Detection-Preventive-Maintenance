@@ -75,6 +75,20 @@ class Settings(BaseSettings):
     # --- Demo mode ---
     demo_playback_speed: float = 1.0
 
+    # --- Live mode (real sensors attached to this computer) ---
+    # Off by default: this API has no authentication, and a hosted demo must not let visitors switch on the host's
+    # microphone or camera. start_all.bat turns it on for the local, loopback-only backend.
+    live_enabled: bool = False
+    live_fusion_interval_seconds: float = 0.5
+    live_calibration_seconds: float = 30.0
+    # Higher than the demo's 3.0: a live baseline is short and about ten features are tested per window, so 3 sigma
+    # would flag ordinary background variation.
+    live_anomaly_z_threshold: float = 5.0
+    # Smallest spread assumed for a feature, as a fraction of its mean, so a perfectly still scene does not turn
+    # an imperceptible change into a huge deviation.
+    live_min_relative_std: float = 0.03
+    live_reconnect_seconds: float = 2.0
+
     # --- API / realtime ---
     # The production process binds via the Render-provided $PORT through the
     # start command itself (uvicorn app.main:app --host 0.0.0.0 --port

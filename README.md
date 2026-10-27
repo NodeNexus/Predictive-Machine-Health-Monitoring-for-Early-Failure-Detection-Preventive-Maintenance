@@ -1,13 +1,20 @@
 # Multimodal Machine Health Monitoring and Anomaly Detection
 
-Research prototype for monitoring machine health from **thermal video, vibration and sound**. It replays real recorded
-datasets through feature extraction, baselines, anomaly checks and trained models, and shows each signal's result on
-a single-page dashboard. Each signal is judged separately: the recordings are not synchronised, so there is no
-combined diagnosis. It is **not** a validated fault-diagnosis or remaining-useful-life product.
+Research prototype for monitoring machine health from **thermal video, vibration and sound**, on a single-page
+dashboard with two views:
+
+- **Recorded data** replays real recorded datasets through feature extraction, baselines, anomaly checks and trained
+  models. Each signal is judged separately: the recordings are not synchronised, so there is no combined diagnosis.
+- **Live sensors** watches a real machine with a vibration sensor, a microphone and a camera. It learns for 30 seconds
+  how the machine normally behaves and reports changes, for all sensors together.
+
+It is **not** a validated fault-diagnosis or remaining-useful-life product.
 
 **[Project page](https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/)**
 
 [![The dashboard with heat, vibration and sound of a machine](https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/preview.png)](https://nodenexus.github.io/Predictive-Machine-Health-Monitoring-for-Early-Failure-Detection-Preventive-Maintenance/)
+
+**At an exhibition: [docs/EXHIBITION.md](docs/EXHIBITION.md)** explains the live demo step by step, also without hardware.
 
 **Main guide: [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md).** It covers:
 - scope and limitations
@@ -41,7 +48,10 @@ cd frontend
 npm run dev        # open http://localhost:5173
 ```
 
-To run the tests (199 tests, about 2 minutes):
+Live mode uses this computer's microphone and camera, so it is off unless `IDEALAB_LIVE_ENABLED=1` is set.
+`start_all.bat` sets it for the local backend. Never set it on a server that others can reach.
+
+To run the tests (211 tests, about 2 minutes):
 
 ```
 cd backend
@@ -64,7 +74,7 @@ cd backend
 | `models/` | trained models |
 | `data/` | manifests and processed features |
 | `scripts/` | dataset, training and evaluation scripts |
-| `deploy/` | Pi and Render hosting |
+| `deploy/` | Pi and Render hosting, vibration sensor firmware |
 | `docs/` | all documentation: the guide, frontend, Pi demo and Render gateway docs, plus history and audits in `docs/history/` |
 | `submission/` | Seva Innovation Challenge 2026 deck and team document |
 

@@ -10,6 +10,7 @@
 
 - Multimodal machine-health monitoring: **thermal** (video/images), **vibration** (IMS bearing run-to-failure) and **acoustic** (machine-sound WAVs). The backend has an evidence-level fusion engine (§6.4), but the dashboard shows each signal's result **separately**: the recordings come from different machines and are not synchronised, so a combined diagnosis would not be honest.
 - Working end to end in **DEMO MODE**: register a machine, point the demo at real dataset files, watch per-modality features, health scores and events over WebSocket telemetry.
+- Working in **LIVE MODE** on real sensors attached to the computer (§8.2).
 - All 10 build phases are marked complete in [`history/DEVELOPMENT.md`](history/DEVELOPMENT.md). Phase summary:
 
 | Phase | Area |
@@ -34,7 +35,8 @@
 **In scope:** feature extraction, baselines, anomaly flags, evidence fusion, replaying recorded data, and a dashboard for inspecting results.
 
 **Out of scope or not yet built:**
-- Live hardware: the vibration DAQ and microphone adapters report `not_connected`; live thermal camera capture is probed but not wired into the demo loop.
+- Trained-model verdicts on live sensors. Live mode detects change from a baseline learned on the spot; the trained models belong to other machines and are not applied to it.
+- Calibrated temperature: camera input is image brightness, also in live mode.
 - Remaining-useful-life estimation, fault-type identification, or any claim of validated diagnosis.
 - Deep anomaly models: "Level 3" in the layered detector is deliberately not implemented ([`history/DEVELOPMENT.md`](history/DEVELOPMENT.md), Phase 6).
 - Production deployment and authentication. The demo is hosted on a Raspberry Pi behind a Cloudflare Quick Tunnel, optionally behind a stable Render URL (§8.1). Anyone with either link can use the dashboard. The older backend-only Render notes for the root `render.yaml` are in [`history/RENDER_DEPLOY.md`](history/RENDER_DEPLOY.md).
@@ -62,7 +64,7 @@
 |---|---|---|
 | Thermal | MP4 video (demo) or thermal images | Read frame by frame. Thermal ML classifies images from the Dataset 1 test split. |
 | Vibration | IMS test directory (tab-separated ASCII snapshots) and a channel index (0-based) | 20 kHz, 20,480 samples per file. |
-| Acoustic | WAV files (16 kHz, mono) | Demo replays a file; live capture is not implemented. |
+| Acoustic | WAV files (16 kHz, mono) | Demo replays a file; live mode uses a microphone. |
 | Machine | `POST /api/machines` with `machine_name` and optional metadata | |
 
 ### 5.2 Outputs
@@ -207,7 +209,7 @@ The first run can take a few minutes (the vibration and dataset tests read real 
 
 ## 8. Dashboard usage
 
-One page in `frontend/src/components/dashboard/` (the earlier multi-page shell was removed and remains in Git history, commit `f4bd0ee9`). The typeface is Bahnschrift, a DIN-style industrial face that ships with Windows 10+, with Roboto/Segoe UI fallbacks. A **DEMO MODE** badge marks that prerecorded files are replayed through the backend; nothing is read from live sensors.
+One page in `frontend/src/components/dashboard/` (the earlier multi-page shell was removed and remains in Git history, commit `f4bd0ee9`). The typeface is Bahnschrift, a DIN-style industrial face that ships with Windows 10+, with Roboto/Segoe UI fallbacks. A **DEMO MODE** badge marks that prerecorded files are replayed through the backend; nothing is read from live sensors. The **Live sensors** view is described in §8.2.
 
 - **Input:** choose a machine video, and optionally a vibration run and a sound clip, then **Start test** / **Stop**. Options come from `GET /api/demo/machine-videos` and `GET /api/demo/scenarios`.
 - **Test window:** the selected video plays from the click, with playback progress and elapsed time. A second line per input shows the backend's own analysis position (the backend decodes the file separately from the browser player, so the two positions differ).
@@ -241,6 +243,17 @@ browser ──► https://<service>.onrender.com ──► https://<random>.tryc
   - The free instance sleeps after 15 minutes idle, so the first visit after that takes about a minute.
 - **No authentication on either URL.** Anyone with the link can press Start/Stop. Stop the demo after presenting.
 
+### 8.2 Live mode
+
+Step-by-step use at a stand is in [`EXHIBITION.md`](EXHIBITION.md).
+
+- **Sensors:** microphone (PortAudio), USB camera (OpenCV), and an accelerometer over a serial port or `socket://host:port`. Firmware: [`vibration_sensor.ino`](../deploy/sensor/vibration_sensor/vibration_sensor.ino); it has not been run on a board yet.
+- **Method:** each sensor learns its own normal state for 30 s (configurable), then a feature more than 5 standard deviations away marks it as changed. Five changed updates in a row (2.5 s) raise an alarm. The baseline is never saved, because it only fits that place and sensor position.
+- **Fusion:** all sensors watch the same machine at the same time, so a combined status is shown here, unlike for the recordings.
+- **Lost sensors** are reported, left out of the result, and reconnected automatically.
+- **Off by default** (`IDEALAB_LIVE_ENABLED`). `start_all.bat` and `run_idea_lab.bat` enable it for the local backend. Never enable it on the Pi or Render: the API has no authentication and visitors could switch on the microphone and camera.
+- **Drivers:** `backend/requirements-live.txt`, installed by `start_all.bat`.
+
 ## 9. API reference (summary)
 
 Full endpoint details are in [`history/API.md`](history/API.md). Base URL `http://127.0.0.1:8000`.
@@ -261,6 +274,10 @@ Full endpoint details are in [`history/API.md`](history/API.md). Base URL `http:
 | `POST /api/demo/start` | Body: `machine_id`, plus `thermal_source`, `vibration_source`, `vibration_channel`, `vibration_start_file`/`vibration_end_file`, `acoustic_source`, `playback_speed`. Source paths are absolute. `400` if no source is given, `422` if a source cannot be replayed, `409` if a session is running. |
 | `POST /api/demo/stop` | Stop the session |
 | `GET /api/demo/status` | `{running, machine_id, session_id, sources, started_at}` |
+| `GET /api/live/inputs` | Sensors that can be selected, and whether live mode is enabled |
+| `POST /api/live/start` | Body: `machine_id` and at least one of `microphone_device`, `camera_index`, `vibration_port`; optional `vibration_baud`, `vibration_axis`, `calibration_seconds`. `403` if live mode is off. Stop with `/api/demo/stop`. |
+| `POST /api/live/relearn` | Learn the normal state again |
+| `GET /api/live/camera` | Live picture (MJPEG) |
 | `WS /ws/telemetry` | Telemetry stream during a session |
 
 ## 10. Known issues
@@ -273,7 +290,7 @@ Full endpoint details are in [`history/API.md`](history/API.md). Base URL `http:
 6. **Acoustic anomaly false positives** near 20% (§6.1).
 7. **Model metadata references an old path.** `models/vibration/vibration_task_definition.json` names `docs/THERMAL_SPLIT_REPORT.md`, now at `docs/history/THERMAL_SPLIT_REPORT.md`. Model artifacts were not edited.
 8. **Dataset licences are not recorded** for the acoustic, thermal and video sources (§4).
-9. **Test count drift.** The older docs in `history/` cite "5" or "46" tests from earlier phases. The current suite has 199 tests, all passing on 2026-10-31 (about 100 s). The suite itself (`pytest tests/ -v`) is the source of truth.
+9. **Test count drift.** The older docs in `history/` cite "5" or "46" tests from earlier phases. The current suite has 211 tests, all passing on 2026-12-25. The suite itself (`pytest tests/ -v`) is the source of truth.
 
 ## 11. Project layout
 
@@ -289,6 +306,7 @@ VIDEO/          thermal demo videos (gitignored; see §4)
 _thermal_audit_ds*/  extracted induction-motor thermal datasets used by the thermal model
 scripts/        dataset scanning, split preparation, evaluation and demo scripts
 deploy/pi/      Raspberry Pi demo scripts (start, stop, status, Render sync)
+deploy/sensor/  vibration sensor firmware for live mode
 deploy/render/  Render gateway: stable URL that forwards to the Pi's Quick Tunnel
 docs/           all documentation: this guide, FRONTEND.md, PI_DEMO.md, RENDER_GATEWAY.md;
                 docs/history/ holds the phase log, API, architecture, dataset and
@@ -308,6 +326,7 @@ render.yaml       backend-only Render blueprint (see history/RENDER_DEPLOY.md)
 - [`history/DATASETS.md`](history/DATASETS.md): what the scanner found in each dataset.
 - [`history/THERMAL_DATASET_AUDIT.md`](history/THERMAL_DATASET_AUDIT.md) and [`history/THERMAL_SPLIT_REPORT.md`](history/THERMAL_SPLIT_REPORT.md): thermal dataset audit and leak-proof split.
 - [`FRONTEND.md`](FRONTEND.md): dashboard code layout, commands and build settings.
+- [`EXHIBITION.md`](EXHIBITION.md): running the live demo at a stand.
 - [`PI_DEMO.md`](PI_DEMO.md) and [`RENDER_GATEWAY.md`](RENDER_GATEWAY.md): hosting the demo (§8.1).
 - [`history/RENDER_DEPLOY.md`](history/RENDER_DEPLOY.md): older backend-only Render deployment notes for the root `render.yaml`.
 - [`history/deep-research-report.md`](history/deep-research-report.md): background research report.

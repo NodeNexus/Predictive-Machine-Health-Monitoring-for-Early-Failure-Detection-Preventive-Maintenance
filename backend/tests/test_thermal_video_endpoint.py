@@ -6,10 +6,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.main import app
 from app.services.demo_runner import demo_runner
+
+video_available = pytest.mark.skipif(
+    not settings.video_dir.is_dir(), reason="VIDEO/ not present in this environment"
+)
 
 
 def test_thermal_video_returns_404_when_no_session_running():
@@ -58,10 +64,10 @@ def test_thermal_video_returns_404_when_session_has_no_thermal_source(tmp_path):
     asyncio.run(scenario())
 
 
+@video_available
 def test_thermal_video_streams_the_active_session_file():
     import asyncio
 
-    from app.core.config import settings
     from app.database.models import Machine
     from app.database.session import SessionLocal, init_db
     from app.models.schemas import DemoStartRequest
@@ -93,10 +99,10 @@ def test_thermal_video_streams_the_active_session_file():
     asyncio.run(scenario())
 
 
+@video_available
 def test_thermal_video_supports_range_requests():
     import asyncio
 
-    from app.core.config import settings
     from app.database.models import Machine
     from app.database.session import SessionLocal, init_db
     from app.models.schemas import DemoStartRequest

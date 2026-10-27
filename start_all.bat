@@ -51,6 +51,14 @@ if errorlevel 1 (
         goto :fail
     )
 )
+"%PYEXE%" -c "import sounddevice, serial" >nul 2>&1
+if errorlevel 1 (
+    echo Installing sensor drivers for Live mode...
+    "%PYEXE%" -m pip install -r "%ROOT%\backend\requirements-live.txt"
+    if errorlevel 1 echo [WARNING] Sensor drivers were not installed - recorded data still works, the microphone and vibration sensor will not.
+)
+rem Live mode uses this computer's microphone, camera and vibration sensor. The backend below listens on 127.0.0.1 only.
+set "IDEALAB_LIVE_ENABLED=1"
 echo [OK] Backend environment ready.
 echo.
 

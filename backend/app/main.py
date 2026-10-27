@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api import routes_datasets, routes_demo, routes_devices, routes_health, routes_machines, websocket
+from app.api import routes_datasets, routes_demo, routes_devices, routes_health, routes_live, routes_machines, websocket
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
 from app.database.session import init_db
@@ -37,6 +37,7 @@ app.include_router(routes_machines.router)
 app.include_router(routes_datasets.router)
 app.include_router(routes_devices.router)
 app.include_router(routes_demo.router)
+app.include_router(routes_live.router)
 app.include_router(websocket.router)
 
 

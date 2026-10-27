@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, isAbortError, isApiError, thermalFeedImageUrl, thermalVideoUrl } from "../../services/api";
 import { useTelemetry, type ConnectionState } from "../../services/useTelemetry";
 import type {
   DemoScenario, DemoStatus, Machine, MachineHealthState, MachineVideoEntry, Modality, PlaybackProgress,
   TelemetryPayload, ThermalEvaluation, ThermalFeedEntry,
 } from "../../types";
+import { capitalise, errorMessage, formatDuration, healthTone, parseUtc, type Tone } from "./format";
 import { scenarioKnownCondition, videoKnownCondition } from "./knownCondition";
 import "./dashboard.css";
 
@@ -50,11 +51,6 @@ function saveRun(run: StoredRun | null) {
 
 // -------------------------------------------------------------------- helpers
 
-function errorMessage(error: unknown) {
-  if (isApiError(error)) return error.detail ?? error.message;
-  return error instanceof Error ? error.message : "The backend could not be reached.";
-}
-
 /** Plain-language reason a backend call failed, so "unreachable" is never reported for a server that did answer. */
 function describeBackendFailure(error: unknown): { reachable: boolean; text: string } {
   if (isApiError(error)) {
@@ -74,24 +70,9 @@ function describeBackendFailure(error: unknown): { reachable: boolean; text: str
   return { reachable: false, text: error instanceof Error ? error.message : "The backend could not be reached." };
 }
 
-const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const percent = (value: number) => `${Math.round(value * 1000) / 10}%`; // one decimal, so 99.7% is never shown as 100%
 const norm = (path: string | null | undefined) => (path ?? "").replace(/\\/g, "/").toLowerCase();
 const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
-
-/** The backend serializes UTC times without a zone marker; treat those as UTC. */
-function parseUtc(value: string): number {
-  return Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
-}
-
-function formatDuration(ms: number) {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const mmss = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  return h > 0 ? `${h}:${mmss}` : mmss;
-}
 
 function describeProgress(p: PlaybackProgress) {
   const place = p.unit === "seconds"
@@ -226,18 +207,12 @@ function deriveDeviation(key: InputKey, health: MachineHealthState | null, runni
 
 interface LoggedEvent { at: string; type: string; status: string | null }
 
-type Tone = "ok" | "warn" | "bad" | "neutral" | "info";
-
 /** Colour tone of a model result. Always rendered with a symbol and the word itself, never colour alone. */
 function toneFor(key: InputKey, label: string): Tone {
   const l = label.toLowerCase();
   if (key === "vibration") return l === "healthy" ? "ok" : l === "degrading" ? "warn" : l === "severe" ? "bad" : "neutral";
   if (key === "sound") return l === "normal" ? "ok" : l === "anomaly" ? "bad" : "neutral";
   return "info"; // thermal class codes are not validated for these clips, so they are not coloured good/bad
-}
-
-function healthTone(status: string): Tone {
-  return status === "normal" ? "ok" : status === "warning" ? "warn" : status === "critical" ? "bad" : "neutral";
 }
 
 function eventTone(event: LoggedEvent): string {
@@ -328,7 +303,7 @@ function ModelResults() {
 
 interface PlayerState { key: string | null; state: "loading" | "playing" | "buffering" | "error"; time: number; duration: number; message: string | null }
 
-export function Dashboard() {
+export function Dashboard({ modeSwitch, onLiveSession }: { modeSwitch: ReactNode; onLiveSession: () => void }) {
   const [scenarios, setScenarios] = useState<DemoScenario[]>([]);
   const [videos, setVideos] = useState<MachineVideoEntry[]>([]);
   const [catalog, setCatalog] = useState<{ state: "loading" | "ready" | "error"; error: string | null }>({ state: "loading", error: null });
@@ -396,6 +371,7 @@ export function Dashboard() {
     }
     try {
       const next = await api.demoStatus({ timeoutMs: 8000 });
+      if (next.running && next.mode === "live") { onLiveSession(); return next; }
       if (wasRunning.current && !next.running && !stopRequested.current) {
         setNotice("The test is no longer running on the backend (it was stopped elsewhere or the backend restarted).");
       }
@@ -411,7 +387,7 @@ export function Dashboard() {
       setStatusError(`Session state unavailable. ${describeBackendFailure(error).text}`);
       return null;
     }
-  }, []);
+  }, [onLiveSession]);
 
   useEffect(() => {
     const first = window.setTimeout(() => void refreshStatus(), 0);
@@ -552,6 +528,7 @@ export function Dashboard() {
       <header className="bar">
         <div className="bar-title">Multimodal Machine Health Monitoring and Anomaly Detection</div>
         <span className="badge" title="Prerecorded files replayed through the backend">DEMO MODE</span>
+        {modeSwitch}
         <div className="bar-state">
           <span className={"state " + (backend === "online" ? "state--ok" : "state--bad")}>Backend: {backendLabel}</span>
           <span className={"state " + (running ? "state--ok" : "")}>{running ? "Test running" : "Test stopped"}</span>

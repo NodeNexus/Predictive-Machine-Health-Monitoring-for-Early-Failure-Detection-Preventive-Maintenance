@@ -15,6 +15,7 @@ import type {
   HealthResponse,
   HealthStatus,
   JsonObject,
+  LiveInputs,
   Machine,
   MachineHealthState,
   MachineVideoEntry,
@@ -415,6 +416,46 @@ export function parseTelemetryPayload(value: unknown): TelemetryPayload {
       parseTelemetryEvent(item, `telemetry.events[${index}]`),
     ),
     progress: parseProgress(source.progress),
+    inputs: parseLiveInputStates(source.inputs),
+  };
+}
+
+function parseLiveInputStates(value: unknown): TelemetryPayload["inputs"] {
+  const source = record(value ?? {}, "telemetry.inputs");
+  const out: TelemetryPayload["inputs"] = {};
+  for (const [key, raw] of Object.entries(source)) {
+    const path = `telemetry.inputs.${key}`;
+    const item = record(raw, path);
+    const state = item.state;
+    if (state !== "connecting" && state !== "learning" && state !== "monitoring" && state !== "error") {
+      return fail(`${path}.state`, "connecting, learning, monitoring, or error", state);
+    }
+    out[modalityValue(key, path)] = {
+      state,
+      detail: optionalString(item.detail, `${path}.detail`),
+      learned: numberValue(item.learned, `${path}.learned`),
+      sample_rate: optionalNumber(item.sample_rate, `${path}.sample_rate`),
+      simulated: booleanValue(item.simulated, `${path}.simulated`),
+      waveform: item.waveform == null ? null : arrayValue(item.waveform, `${path}.waveform`).map((v, i) => numberValue(v, `${path}.waveform[${i}]`)),
+    };
+  }
+  return out;
+}
+
+export function parseLiveInputs(value: unknown): LiveInputs {
+  const source = record(value, "live_inputs");
+  const indexed = (key: string) => arrayValue(source[key], `live_inputs.${key}`).map((raw, i) => {
+    const item = record(raw, `live_inputs.${key}[${i}]`);
+    return { index: numberValue(item.index, `live_inputs.${key}[${i}].index`), name: stringValue(item.name, `live_inputs.${key}[${i}].name`) };
+  });
+  return {
+    enabled: booleanValue(source.enabled, "live_inputs.enabled"),
+    microphones: indexed("microphones"),
+    cameras: indexed("cameras"),
+    serial_ports: arrayValue(source.serial_ports, "live_inputs.serial_ports").map((raw, i) => {
+      const item = record(raw, `live_inputs.serial_ports[${i}]`);
+      return { port: stringValue(item.port, `live_inputs.serial_ports[${i}].port`), name: stringValue(item.name, `live_inputs.serial_ports[${i}].name`) };
+    }),
   };
 }
 
@@ -493,12 +534,12 @@ function stringRecord(value: unknown, path: string): Record<string, string | nul
 
 export function parseDemoStatus(value: unknown): DemoStatus {
   const source = record(value, "demo");
-  if (source.mode != null && source.mode !== "demo") return fail("demo.mode", "demo", source.mode);
+  if (source.mode != null && source.mode !== "demo" && source.mode !== "live") return fail("demo.mode", "demo or live", source.mode);
   return {
     running: booleanValue(source.running, "demo.running"),
     machine_id: optionalString(source.machine_id, "demo.machine_id"),
     session_id: optionalString(source.session_id, "demo.session_id"),
-    mode: "demo",
+    mode: source.mode === "live" ? "live" : "demo",
     sources: stringRecord(source.sources, "demo.sources"),
     started_at: optionalString(source.started_at, "demo.started_at"),
   };

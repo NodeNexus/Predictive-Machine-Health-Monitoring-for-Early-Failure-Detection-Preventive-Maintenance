@@ -3,6 +3,7 @@ from sqlalchemy import select
 
 from app.database.models import DeviceDefinition
 from app.database.session import SessionLocal, init_db
+from app.devices import discovery
 from app.devices.discovery import discover_all, probe_microphones, probe_vibration_sensors
 from app.devices.registry import sync_devices
 from app.main import app
@@ -14,12 +15,22 @@ def test_discover_all_returns_one_entry_per_type_at_minimum():
     assert types == {"thermal_camera", "vibration_sensor", "microphone"}
 
 
-def test_probe_vibration_and_microphone_are_honestly_not_connected():
-    # No DAQ/audio-capture backend is integrated - these must never claim
-    # "connected" since there's no way to actually verify hardware.
-    for result in [*probe_vibration_sensors(), *probe_microphones()]:
+def test_vibration_sensor_is_never_claimed_from_a_serial_port_alone(monkeypatch):
+    for ports in ([], [("COM7", "USB Serial")]):
+        monkeypatch.setattr(discovery, "list_serial_ports", lambda ports=ports: ports)
+        (result,) = probe_vibration_sensors()
         assert result.status == "not_connected"
         assert result.note is not None
+
+
+def test_microphone_probe_reports_only_what_the_audio_driver_lists(monkeypatch):
+    monkeypatch.setattr(discovery, "list_microphones", lambda: [])
+    (missing,) = probe_microphones()
+    assert missing.status == "not_connected" and missing.note is not None
+
+    monkeypatch.setattr(discovery, "list_microphones", lambda: [(1, "Internal Microphone")])
+    (found,) = probe_microphones()
+    assert found.status == "connected" and found.configuration["index"] == 1
 
 
 def test_sync_devices_is_idempotent():

@@ -302,6 +302,37 @@ export interface TelemetryPayload {
   ml_fusion: MLFusionTelemetry | null;
   events: TelemetryEvent[];
   progress: Partial<Record<Modality, PlaybackProgress>>;
+  /** Live mode only: state of each selected sensor. */
+  inputs: Partial<Record<Modality, LiveInputState>>;
+}
+
+export interface LiveInputState {
+  state: "connecting" | "learning" | "monitoring" | "error";
+  detail: string | null;
+  /** Progress of learning this machine's normal state, 0 to 1. */
+  learned: number;
+  sample_rate: number | null;
+  /** The sensor announced itself as a simulator. */
+  simulated: boolean;
+  /** Min/max pairs of the newest signal piece (vibration and sound). */
+  waveform: number[] | null;
+}
+
+/** Sensors attached to the backend computer (GET /api/live/inputs). */
+export interface LiveInputs {
+  enabled: boolean;
+  microphones: { index: number; name: string }[];
+  cameras: { index: number; name: string }[];
+  serial_ports: { port: string; name: string }[];
+}
+
+export interface LiveStartRequest {
+  machine_id: string;
+  microphone_device: number | null;
+  camera_index: number | null;
+  vibration_port: string | null;
+  vibration_axis: number;
+  calibration_seconds: number;
 }
 
 /** Bounded chart projection of backend envelopes retained by the browser. */
@@ -401,7 +432,7 @@ export interface DemoStatus {
   running: boolean;
   machine_id: string | null;
   session_id: string | null;
-  mode: "demo";
+  mode: TelemetryMode;
   sources: Record<string, string | null>;
   started_at: string | null;
 }

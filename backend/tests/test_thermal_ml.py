@@ -71,6 +71,7 @@ def test_evidence_handles_unknown_class_honestly():
 
 
 @model_available
+@dataset_available
 def test_thermal_classifier_loads_and_predicts_on_real_image():
     from ml.thermal.inference import ThermalClassifier
 

@@ -6,6 +6,7 @@ it's talking to.
 """
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -103,17 +104,23 @@ class ThermalVideoReader(ThermalInput):
 
 
 class LiveThermalCamera(ThermalInput):
-    """Reads frames from a USB/UVC thermal camera (LIVE MODE).
+    """Reads frames from a USB/UVC camera (LIVE MODE).
 
-    Genuinely attempts to open the device; if it is not present, `open()`
-    raises and callers must report NOT_CONNECTED rather than fabricating
-    a connected state.
+    A capture thread keeps only the NEWEST frame, so analysis never lags behind the scene. If the device is not
+    present, `open()` raises and callers must report NOT_CONNECTED rather than fabricating a connected state.
     """
 
     def __init__(self, device_index: int = 0) -> None:
         self._device_index = device_index
         self._cap: cv2.VideoCapture | None = None
         self._frame_index = 0
+        self._latest = None  # newest BGR frame
+        self._sequence = 0
+        self._consumed = 0
+        self._failed = False
+        self._cond = threading.Condition()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
     def open(self) -> None:
         cap = cv2.VideoCapture(self._device_index)
@@ -121,28 +128,69 @@ class LiveThermalCamera(ThermalInput):
             cap.release()
             raise ConnectionError(f"Thermal camera not connected (device index {self._device_index})")
         self._cap = cap
+        self._stop.clear()
+        self._failed = False
+        self._thread = threading.Thread(target=self._capture, args=(cap,), daemon=True, name="camera-capture")
+        self._thread.start()
+
+    def _capture(self, cap: cv2.VideoCapture) -> None:
+        misses = 0
+        try:
+            while not self._stop.is_set() and misses < 20:
+                ok, frame = cap.read()
+                if not ok:
+                    misses += 1
+                    self._stop.wait(0.05)
+                    continue
+                misses = 0
+                with self._cond:
+                    self._latest = frame
+                    self._sequence += 1
+                    self._cond.notify_all()
+        finally:
+            cap.release()  # released by the thread that reads it; releasing during a read can crash OpenCV
+            with self._cond:
+                self._failed = True
+                self._cond.notify_all()
 
     def read_frame(self) -> ThermalFrame | None:
+        """The newest frame not returned before. Raises ConnectionError if the camera stops delivering."""
         if self._cap is None:
             raise RuntimeError("LiveThermalCamera.open() must be called first")
-        ok, frame = self._cap.read()
-        if not ok:
-            return None
-        image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        with self._cond:
+            fresh = self._cond.wait_for(lambda: self._sequence > self._consumed or self._failed, timeout=3.0)
+            if not fresh or self._sequence == self._consumed:
+                raise ConnectionError("The camera stopped sending frames")
+            frame = self._latest
+            self._consumed = self._sequence
         result = ThermalFrame(
             frame_index=self._frame_index,
             timestamp=datetime.now(timezone.utc),
-            image=image,
+            image=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
             is_radiometric=False,
             metadata={"device_index": self._device_index},
         )
         self._frame_index += 1
         return result
 
+    def latest_jpeg(self) -> tuple[int, bytes] | None:
+        """(sequence number, JPEG) of the newest frame, for the dashboard's live picture."""
+        with self._cond:
+            frame, sequence = self._latest, self._sequence
+        if frame is None:
+            return None
+        height, width = frame.shape[:2]
+        if width > 960:
+            frame = cv2.resize(frame, (960, round(height * 960 / width)))
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        return (sequence, encoded.tobytes()) if ok else None
+
     def close(self) -> None:
-        if self._cap is not None:
-            self._cap.release()
-            self._cap = None
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        self._cap = None
 
     @property
     def is_live(self) -> bool:

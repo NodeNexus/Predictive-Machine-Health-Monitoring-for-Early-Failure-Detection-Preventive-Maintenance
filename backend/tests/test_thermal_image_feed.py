@@ -5,8 +5,10 @@ require a running demo session (unlike /api/demo/thermal-video).
 """
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.main import app
 from app.services import thermal_image_feed
 
@@ -45,6 +47,10 @@ def test_feed_is_cached_across_requests():
         assert first == second
 
 
+@pytest.mark.skipif(
+    not (settings.repo_root / "_thermal_audit_ds1").is_dir(),
+    reason="Thermal dataset staging folder not present in this environment",
+)
 def test_feed_image_endpoint_streams_real_jpeg():
     with TestClient(app) as client:
         feed = client.get("/api/demo/thermal-image-feed").json()

@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
+
 Modality = Literal["thermal", "vibration", "acoustic"]
 HealthStatus = Literal["normal", "warning", "critical", "unknown"]
 
@@ -65,6 +67,9 @@ class TelemetryPayload(BaseModel):
     # Real replay position per running modality, read from the file readers
     # ({"unit": "seconds"|"files", "position", "total", "loop"}). Absent when unknown.
     progress: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Live mode only, per selected sensor: {"state": "connecting"|"learning"|"monitoring"|"error", "detail",
+    # "learned" (0-1), "sample_rate", "simulated", "waveform"}.
+    inputs: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class DatasetInfo(BaseModel):
@@ -107,10 +112,22 @@ class DemoStartRequest(BaseModel):
     playback_speed: float = 1.0
 
 
+class LiveStartRequest(BaseModel):
+    """At least one sensor must be given; None means that sensor is not used."""
+
+    machine_id: str
+    microphone_device: int | None = Field(default=None, ge=0)
+    camera_index: int | None = Field(default=None, ge=0, le=9)
+    vibration_port: str | None = Field(default=None, pattern=r"^(COM\d{1,3}|/dev/(tty|cu)[\w.\-]+|socket://[\w.\-]+:\d{1,5})$")
+    vibration_baud: int = Field(default=115200, ge=9600, le=4000000)
+    vibration_axis: int = Field(default=2, ge=0, le=2)
+    calibration_seconds: float = Field(default_factory=lambda: settings.live_calibration_seconds, ge=10, le=600)
+
+
 class DemoStatusOut(BaseModel):
     running: bool
     machine_id: str | None = None
     session_id: str | None = None
-    mode: Literal["demo"] = "demo"
+    mode: Literal["demo", "live"] = "demo"
     sources: dict[str, str | None] = Field(default_factory=dict)
     started_at: datetime | None = None

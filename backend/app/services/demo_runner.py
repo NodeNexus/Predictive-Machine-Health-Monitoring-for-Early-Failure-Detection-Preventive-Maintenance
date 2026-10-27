@@ -22,6 +22,9 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.anomaly.baseline import BaselineEstimator, BaselineStats
 from app.anomaly.detector import LayeredAnomalyDetector
@@ -42,7 +45,7 @@ from app.fusion.adapters import (
 from app.fusion.engine import FusionEngine, ModalitySnapshot
 from app.fusion.ml_evidence import fuse_thermal_vibration_acoustic
 from app.fusion.temporal import TemporalHealthTracker
-from app.models.schemas import DemoStartRequest, DemoStatusOut, Modality, TelemetryPayload
+from app.models.schemas import DemoStartRequest, DemoStatusOut, LiveStartRequest, Modality, TelemetryPayload
 from app.pipelines.acoustic.analyzer import AcousticAnalyzer
 from app.pipelines.acoustic.confidence_gate import apply_confidence_gate as apply_acoustic_confidence_gate
 from app.pipelines.acoustic.confidence_gate import to_telemetry_fields as acoustic_ml_telemetry_fields
@@ -57,6 +60,7 @@ from app.pipelines.vibration.confidence_gate import apply_confidence_gate as app
 from app.pipelines.vibration.confidence_gate import to_telemetry_fields as vibration_ml_telemetry_fields
 from app.pipelines.vibration.ml_model import VibrationMLModel
 from app.pipelines.vibration.readers import IMSVibrationDatasetReader
+from app.services.live_inputs import LiveTuning, apply_std_floor, run_live_input
 from app.services.telemetry_hub import telemetry_hub
 
 logger = get_logger("demo_runner")
@@ -68,7 +72,9 @@ _FUSION_INTERVAL_SECONDS = 1.0
 class _ModalityRuntime:
     """Live state for one modality's demo processing loop."""
 
-    def __init__(self, modality: Modality, baseline_features: list[str], machine_id: str) -> None:
+    def __init__(self, modality: Modality, baseline_features: list[str], machine_id: str, live: LiveTuning | None = None) -> None:
+        self.live = live
+        self.min_observations = live.min_observations if live else settings.baseline_min_observations
         self.modality = modality
         self.baseline_features = baseline_features
         self.machine_id = machine_id
@@ -76,23 +82,35 @@ class _ModalityRuntime:
         self.stats: BaselineStats | None = None
         self.detector = LayeredAnomalyDetector(
             modality=modality,
-            z_threshold=settings.anomaly_z_threshold,
-            min_baseline_observations=settings.baseline_min_observations,
+            z_threshold=settings.live_anomaly_z_threshold if live else settings.anomaly_z_threshold,
+            min_baseline_observations=self.min_observations,
         )
+        self.input: dict | None = None  # live sensor state for the dashboard
         self.latest_features: dict[str, float] | None = None
         self.latest_rich_features: dict | None = None  # full feature model, for dashboard charts
         self.latest_ml_evidence: dict | None = None  # thermal/vibration/acoustic only - contextual, never fed into ingest()
         self.source_description: str = ""
         self.progress: dict | None = None  # real replay position reported by the file reader
         self.loop_count = 0  # times the recording has been (re)started
+
+    def relearn(self) -> None:
+        self.stats = None
+        self.estimator = BaselineEstimator(modality=self.modality)
+
     def ingest(self, feature_dict: dict[str, float], rich_features=None) -> None:
         self.latest_features = feature_dict
         if rich_features is not None:
             self.latest_rich_features = rich_features.model_dump(mode="json")
         if self.stats is None:
             self.estimator.add_observation(feature_dict)
-            if self.estimator.is_ready(settings.baseline_min_observations):
+            if self.estimator.is_ready(self.min_observations):
                 self.stats = self.estimator.compute_stats()
+                if self.live is not None:
+                    # A live baseline describes this place and this sensor position, so it is never saved for reuse.
+                    # Only the statistical layer is used: an Isolation Forest fitted on so few windows flags normal ones.
+                    apply_std_floor(self.stats, settings.live_min_relative_std)
+                    logger.info(f"live {self.modality} baseline learned from {self.stats.observation_count} observations")
+                    return
                 matrix = self.estimator.feature_matrix(self.baseline_features)
                 if matrix is not None:
                     forest = IsolationForestDetector(feature_names=self.baseline_features)
@@ -114,6 +132,7 @@ class DemoRunner:
         self._started_at: datetime | None = None
         self._tasks: list[asyncio.Task] = []
         self._running = False
+        self._mode: Literal["demo", "live"] = "demo"
         self._runtimes: dict[Modality, _ModalityRuntime] = {}
         self._temporal = TemporalHealthTracker(
             alpha=settings.health_smoothing_alpha,
@@ -126,41 +145,89 @@ class DemoRunner:
     def is_running(self) -> bool:
         return self._session_id is not None
 
-    async def start(self, payload: DemoStartRequest) -> DemoStatusOut:
+    def _open_session(
+        self, machine_id: str, mode: Literal["demo", "live"], sources: dict[str, str | None], description: str
+    ) -> None:
+        """Records the session and resets all per-session state."""
         db = SessionLocal()
         try:
-            session = MonitoringSession(
-                machine_id=payload.machine_id,
-                mode="demo",
-                source_description=(
-                    f"thermal={payload.thermal_source}; "
-                    f"vibration={payload.vibration_source}#ch{payload.vibration_channel}; "
-                    f"acoustic={payload.acoustic_source}"
-                ),
-            )
+            session = MonitoringSession(machine_id=machine_id, mode=mode, source_description=description)
             db.add(session)
             db.commit()
             db.refresh(session)
 
             self._session_id = session.session_id
-            self._machine_id = payload.machine_id
-            self._sources = {
-                "thermal": payload.thermal_source,
-                "vibration": payload.vibration_source,
-                "acoustic": payload.acoustic_source,
-            }
+            self._machine_id = machine_id
+            self._sources = sources
+            self._mode = mode
             self._started_at = session.started_at
         finally:
             db.close()
 
         self._runtimes = {}
-        self._temporal = TemporalHealthTracker(
+        self._temporal = self._new_tracker()
+        self._running = True
+        self._tasks = []
+
+    @staticmethod
+    def _new_tracker() -> TemporalHealthTracker:
+        return TemporalHealthTracker(
             alpha=settings.health_smoothing_alpha,
             persistence_frames=settings.anomaly_persistence_frames,
             clear_frames=settings.anomaly_clear_frames,
         )
-        self._running = True
-        self._tasks = []
+
+    async def start_live(self, payload: LiveStartRequest) -> DemoStatusOut:
+        """Monitor the selected real sensors. Returns at once; each sensor connects (and reconnects) on its own and
+        reports its state in the telemetry `inputs` block."""
+        sources = {
+            "thermal": None if payload.camera_index is None else f"live:camera(usb:{payload.camera_index})",
+            "vibration": None if payload.vibration_port is None else f"live:vibration({payload.vibration_port})",
+            "acoustic": None if payload.microphone_device is None else f"live:microphone({payload.microphone_device})",
+        }
+        self._open_session(payload.machine_id, "live", sources, "; ".join(s for s in sources.values() if s))
+        features = {
+            "thermal": (THERMAL_BASELINE_FEATURES, settings.thermal_processing_fps),
+            "vibration": (VIBRATION_BASELINE_FEATURES, 1 / (settings.vibration_window_seconds * (1 - settings.vibration_window_overlap))),
+            "acoustic": (ACOUSTIC_BASELINE_FEATURES, 1 / (settings.audio_window_seconds * (1 - settings.audio_window_overlap))),
+        }
+        for modality, source in sources.items():
+            if source is None:
+                continue
+            names, per_second = features[modality]
+            tuning = LiveTuning(min_observations=max(10, round(payload.calibration_seconds * per_second)))
+            runtime = _ModalityRuntime(modality, names, payload.machine_id, live=tuning)
+            self._runtimes[modality] = runtime
+            self._tasks.append(asyncio.create_task(run_live_input(runtime, payload)))
+        self._tasks.append(asyncio.create_task(self._fusion_loop()))
+        return self.status()
+
+    def relearn_live(self) -> None:
+        """Forget what "normal" was and learn it again from now on (e.g. after moving a sensor)."""
+        for runtime in self._runtimes.values():
+            runtime.relearn()
+        self._temporal = self._new_tracker()
+        self._resolve_open_event(self._machine_id, datetime.now(timezone.utc))
+
+    def live_camera_jpeg(self) -> tuple[int, bytes] | None:
+        runtime = self._runtimes.get("thermal") if self._mode == "live" else None
+        camera = runtime.live.camera if runtime is not None and runtime.live is not None else None
+        return camera.latest_jpeg() if camera is not None else None
+
+    async def start(self, payload: DemoStartRequest) -> DemoStatusOut:
+        sources = {
+            "thermal": payload.thermal_source,
+            "vibration": payload.vibration_source,
+            "acoustic": payload.acoustic_source,
+        }
+        self._open_session(
+            payload.machine_id,
+            "demo",
+            sources,
+            f"thermal={payload.thermal_source}; "
+            f"vibration={payload.vibration_source}#ch{payload.vibration_channel}; "
+            f"acoustic={payload.acoustic_source}",
+        )
 
         speed = max(payload.playback_speed, 0.01)
 
@@ -229,6 +296,7 @@ class DemoRunner:
         self._sources = {}
         self._started_at = None
         self._runtimes = {}
+        self._mode = "demo"
         return self.status()
 
     def status(self) -> DemoStatusOut:
@@ -236,6 +304,7 @@ class DemoRunner:
             running=self.is_running,
             machine_id=self._machine_id,
             session_id=self._session_id,
+            mode=self._mode,
             sources=self._sources,
             started_at=self._started_at,
         )
@@ -436,8 +505,9 @@ class DemoRunner:
     # --- fusion / broadcast loop ---------------------------------------------
 
     async def _fusion_loop(self) -> None:
+        live = self._mode == "live"
         while self._running:
-            await asyncio.sleep(_FUSION_INTERVAL_SECONDS)
+            await asyncio.sleep(settings.live_fusion_interval_seconds if live else _FUSION_INTERVAL_SECONDS)
             if not self._running or self._machine_id is None:
                 continue
 
@@ -450,10 +520,14 @@ class DemoRunner:
                     ModalitySnapshot(modality=modality, anomaly=anomaly, raw_features=runtime.latest_features)
                 )
 
+            now = datetime.now(timezone.utc)
+            inputs = {m: r.input for m, r in self._runtimes.items() if r.input is not None}
             if not snapshots:
+                if live:  # still tell the dashboard which sensors are connecting or failing
+                    payload = TelemetryPayload(timestamp=now, machine_id=self._machine_id, mode="live", inputs=inputs)
+                    await telemetry_hub.broadcast(payload.model_dump(mode="json"))
                 continue
 
-            now = datetime.now(timezone.utc)
             state = self._fusion.combine(self._machine_id, now, snapshots, model_version=_MODEL_VERSION)
             temporal = self._temporal.update(state.health_score, state.status)
             state.health_score = temporal.smoothed_health_score
@@ -494,7 +568,8 @@ class DemoRunner:
             # here must never take down telemetry or the deterministic
             # health path, so it's isolated and logged, not raised.
             try:
-                ml_fusion_result = fuse_thermal_vibration_acoustic(
+                # The trained models were fitted to other machines and sensors, so live input never uses them.
+                ml_fusion_result = None if live else fuse_thermal_vibration_acoustic(
                     _raw_ml_evidence("thermal"),
                     _raw_ml_evidence("vibration"),
                     _raw_ml_evidence("acoustic"),
@@ -506,7 +581,7 @@ class DemoRunner:
             payload = TelemetryPayload(
                 timestamp=now,
                 machine_id=self._machine_id,
-                mode="demo",
+                mode=self._mode,
                 thermal=_telemetry_block("thermal"),
                 vibration=_telemetry_block("vibration"),
                 acoustic=_telemetry_block("acoustic"),
@@ -514,9 +589,13 @@ class DemoRunner:
                 ml_fusion=ml_fusion_result,
                 events=events,
                 progress={m: r.progress for m, r in self._runtimes.items() if r.progress is not None},
+                inputs=inputs,
             )
             await telemetry_hub.broadcast(payload.model_dump(mode="json"))
-            self._persist_health(state)
+            try:
+                self._persist_health(state)
+            except SQLAlchemyError as exc:  # a locked or full database must not end live telemetry
+                logger.warning(f"Health history not saved: {exc}")
 
     def _persist_health(self, state) -> None:
         db = SessionLocal()
@@ -553,14 +632,23 @@ class DemoRunner:
                     )
                 )
             else:
-                open_event = (
-                    db.query(AnomalyEvent)
-                    .filter(AnomalyEvent.machine_id == state.machine_id, AnomalyEvent.resolved_at.is_(None))
-                    .order_by(AnomalyEvent.started_at.desc())
-                    .first()
-                )
-                if open_event is not None:
-                    open_event.resolved_at = state.timestamp
+                self._resolve_open_event(state.machine_id, state.timestamp)
+            db.commit()
+        finally:
+            db.close()
+
+    @staticmethod
+    def _resolve_open_event(machine_id: str | None, resolved_at: datetime) -> None:
+        db = SessionLocal()
+        try:
+            open_event = (
+                db.query(AnomalyEvent)
+                .filter(AnomalyEvent.machine_id == machine_id, AnomalyEvent.resolved_at.is_(None))
+                .order_by(AnomalyEvent.started_at.desc())
+                .first()
+            )
+            if open_event is not None:
+                open_event.resolved_at = resolved_at
             db.commit()
         finally:
             db.close()

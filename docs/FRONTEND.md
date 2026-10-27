@@ -1,6 +1,6 @@
 # Frontend: single-page dashboard
 
-React 19 + TypeScript + Vite. The whole UI is one page, which replays recorded thermal video, vibration and sound
+React 19 + TypeScript + Vite. The UI is one page with two views. **Live sensors** monitors attached sensors; **Recorded data** replays recorded thermal video, vibration and sound
 through the backend's models and shows each result separately. Code is in `frontend/`. Project overview and the honesty rules are in
 [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md) (§8 covers how the dashboard behaves).
 
@@ -8,9 +8,11 @@ through the backend's models and shows each result separately. Code is in `front
 
 ```
 src/
-  App.tsx                         mounts the dashboard
+  App.tsx                         switches between the recorded and live views
   components/dashboard/
     Dashboard.tsx                 Input, Test window, Output and Model test results panels
+    LiveDashboard.tsx             live sensor view: selection, signals, machine condition
+    format.ts                     small helpers shared by both views
     dashboard.css                 page styles (light mode, Bahnschrift with Roboto/Segoe UI fallbacks)
     knownCondition.ts             reads a recording's known label from its name; never guesses one
   services/

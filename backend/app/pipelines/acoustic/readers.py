@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from app.pipelines.common.interfaces import AudioInput, SampleChunk
+from app.pipelines.common.live_buffer import LiveSampleBuffer
 
 _DTYPE_BY_SAMPWIDTH = {1: np.uint8, 2: np.int16, 4: np.int32}
 
@@ -93,26 +94,52 @@ class AudioFileReader(AudioInput):
 
 
 class LiveMicrophone(AudioInput):
-    """Live microphone input.
+    """Live microphone input through PortAudio (`sounddevice`, optional: requirements-live.txt).
 
-    No audio-capture backend (e.g. `sounddevice`/`pyaudio`) is wired up
-    yet - `open()` honestly raises rather than fabricating a connected
-    microphone. Swapping in a real backend later requires no change to
-    this class's interface or any downstream analyzer code.
+    `open()` raises ConnectionError when the driver or the microphone is missing - a connected state is never
+    fabricated. Audio is only held in a short memory buffer for feature extraction; it is never written to disk.
     """
 
-    def __init__(self, device_id: str, sample_rate: float = 16000.0) -> None:
+    def __init__(self, device_id: int | str | None = None, sample_rate: float = 16000.0) -> None:
         self._device_id = device_id
         self._sample_rate = sample_rate
+        self._buffer: LiveSampleBuffer | None = None
+        self._stream = None
+        self._name = str(device_id) if device_id is not None else "default"
 
     def open(self) -> None:
-        raise ConnectionError(f"Microphone not connected (no audio backend configured for '{self._device_id}')")
+        try:
+            import sounddevice as sd
+        except (ImportError, OSError) as exc:
+            raise ConnectionError("Microphone driver not installed (pip install -r requirements-live.txt)") from exc
+
+        buffer = LiveSampleBuffer(max_samples=int(self._sample_rate * 3))
+
+        def on_audio(indata, _frames, _time, _status) -> None:
+            buffer.push(indata[:, 0].astype(np.float64))
+
+        try:
+            self._name = str(sd.query_devices(self._device_id, "input")["name"])
+            stream = sd.InputStream(
+                device=self._device_id, samplerate=self._sample_rate, channels=1, dtype="float32", callback=on_audio
+            )
+            stream.start()
+        except (sd.PortAudioError, ValueError) as exc:
+            raise ConnectionError(f"Microphone could not be opened: {exc}") from exc
+        self._buffer, self._stream = buffer, stream
 
     def read_chunk(self, max_samples: int) -> SampleChunk | None:
-        raise RuntimeError("LiveMicrophone has no backend connected")
+        if self._buffer is None:
+            raise RuntimeError("LiveMicrophone.open() must be called first")
+        samples = self._buffer.take(max_samples, timeout=max_samples / self._sample_rate + 2.0)
+        return SampleChunk(samples=samples, sample_rate=self._sample_rate, timestamp=datetime.now(timezone.utc))
 
     def close(self) -> None:
-        pass
+        if self._stream is not None:
+            self._stream.abort()
+            self._stream.close()
+            self._stream = None
+        self._buffer = None
 
     @property
     def sample_rate(self) -> float:
@@ -124,4 +151,4 @@ class LiveMicrophone(AudioInput):
 
     @property
     def source_description(self) -> str:
-        return f"live:microphone({self._device_id})"
+        return f"live:microphone({self._name})"

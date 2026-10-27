@@ -1,12 +1,19 @@
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
 from app.services.demo_scenarios import DEMO_SCENARIOS, list_scenarios
 
+recordings_available = pytest.mark.skipif(
+    not (settings.dataset_dir.is_dir() and settings.video_dir.is_dir()),
+    reason="DATASET/ and VIDEO/ not present in this environment",
+)
 
+
+@recordings_available
 def test_all_scenario_sources_exist_on_disk():
     for scenario in list_scenarios():
         path = Path(scenario.source)
@@ -27,6 +34,7 @@ def test_ims_healthy_and_degraded_scenarios_share_calibration_region_but_differ_
     assert healthy.end_file < 156
 
 
+@recordings_available
 def test_scenarios_endpoint_returns_real_resolved_paths():
     with TestClient(app) as client:
         resp = client.get("/api/demo/scenarios")

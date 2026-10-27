@@ -130,6 +130,7 @@ if exist "%ROOT%\scripts\scan_datasets.py" (
 )
 echo.
 
+set "IDEALAB_LIVE_ENABLED=1"
 echo [5/6] Starting backend...
 
 netstat -ano | findstr /R /C:":8000 .*LISTENING" >nul 2>&1

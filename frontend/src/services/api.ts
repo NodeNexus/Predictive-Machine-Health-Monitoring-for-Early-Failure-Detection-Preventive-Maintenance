@@ -7,6 +7,7 @@ import {
   parseDevices,
   parseHealthHistory,
   parseHealthResponse,
+  parseLiveInputs,
   parseMachine,
   parseMachineHealthState,
   parseMachineVideos,
@@ -22,6 +23,8 @@ import type {
   DeviceStatus,
   HealthHistoryPoint,
   HealthResponse,
+  LiveInputs,
+  LiveStartRequest,
   Machine,
   MachineCreate,
   MachineHealthState,
@@ -140,6 +143,11 @@ export function thermalVideoUrl(): string {
  * element - not a fetch() call, for the same reason as thermalVideoUrl. */
 export function thermalFeedImageUrl(imageId: string): string {
   return requestUrl(`/api/demo/thermal-image-feed/${encodeURIComponent(imageId)}`);
+}
+
+/** MJPEG stream of the live camera, for a plain <img> element. */
+export function liveCameraUrl(): string {
+  return requestUrl("/api/live/camera");
 }
 
 function extractDetail(payload: unknown): string | null {
@@ -369,6 +377,14 @@ export const api = {
 
   stopDemo: (options?: ApiRequestOptions) =>
     request<DemoStatus>("/api/demo/stop", { ...options, method: "POST" }, parseDemoStatus),
+
+  liveInputs: (options?: ApiRequestOptions) => request<LiveInputs>("/api/live/inputs", options, parseLiveInputs),
+
+  startLive: (body: LiveStartRequest, options?: ApiRequestOptions) =>
+    request<DemoStatus>("/api/live/start", { ...options, method: "POST", body: JSON.stringify(body) }, parseDemoStatus),
+
+  relearnLive: (options?: ApiRequestOptions) =>
+    request<DemoStatus>("/api/live/relearn", { ...options, method: "POST" }, parseDemoStatus),
 
   thermalEvaluation: (options?: ApiRequestOptions) =>
     request<ThermalEvaluation>("/api/demo/thermal-evaluation", options, parseThermalEvaluation),
